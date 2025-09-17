@@ -1,0 +1,50 @@
+01-exploration.ipynb
+
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import nibabel as nib
+from glob import glob
+from random import choice
+
+Cell 2 → Dataset paths & class counts
+
+data_dir = "data/"  # adjust if your dataset is in a subfolder
+alzheimer_files = glob(os.path.join(data_dir, "Alzheimer", "*.nii*"))
+healthy_files = glob(os.path.join(data_dir, "Healthy", "*.nii*"))
+
+print(f"Alzheimer scans: {len(alzheimer_files)}")
+print(f"Healthy scans: {len(healthy_files)}")
+
+# Plot class distribution
+counts = {"Alzheimer": len(alzheimer_files), "Healthy": len(healthy_files)}
+sns.barplot(x=list(counts.keys()), y=list(counts.values()))
+plt.title("Class Distribution")
+plt.show()
+
+Cell 3 → Function to show MRI slices
+
+def plot_random_slices(file_path, n_slices=6, axis=2):
+    img = nib.load(file_path).get_fdata()
+    slices = img.shape[axis]
+    idxs = np.linspace(slices//4, 3*slices//4, n_slices, dtype=int)
+
+    fig, axes = plt.subplots(1, n_slices, figsize=(15, 5))
+    for i, idx in enumerate(idxs):
+        if axis == 0:
+            sl = img[idx,:,:]
+        elif axis == 1:
+            sl = img[:,idx,:]
+        else:
+            sl = img[:,:,idx]
+        axes[i].imshow(np.rot90(sl), cmap="gray")
+        axes[i].axis("off")
+    plt.suptitle(f"Random slices: {os.path.basename(file_path)}")
+    plt.show()
+
+Cell 4 → Show examples
+
+plot_random_slices(choice(alzheimer_files))  # Example Alzheimer scan
+plot_random_slices(choice(healthy_files))    # Example Healthy scan
+

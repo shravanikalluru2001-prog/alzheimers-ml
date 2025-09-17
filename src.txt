@@ -1,0 +1,123 @@
+# src/data_loader.py
+import os
+import nibabel as nib
+import numpy as np
+from torch.utils.data import Dataset
+from torchvision import transforms
+from skimage.transform import resize
+
+class MRISlicesDataset(Dataset):
+    def __init__(self, subj_list, labels, transform=None, slice_size=(224,224), axis=2, max_slices=20):
+        self.subj_list = subj_list
+        self.labels = labels
+        self.transform = transform
+        self.slice_size = slice_size
+        self.axis = axis
+        self.max_slices = max_slices
+
+    def __len__(self):
+        return len(self.subj_list)
+
+    def load_nifti(self, path):
+        img = nib.load(path).get_fdata()
+        img = np.nan_to_num(img)
+        return img
+
+    def extract_slices(self, volume):
+        # take central region slices
+        axis = self.axis
+        n = volume.shape[axis]
+        center = n // 2
+        half = self.max_slices // 2
+        slices_idx = range(max(0, center-half), min(n, center+half))
+        out = []
+        for i in slices_idx:
+            if axis == 0:
+                sl = volume[i,:,:]
+            elif axis == 1:
+                sl = volume[:,i,:]
+            else:
+                sl = volume[:,:,i]
+            sl = resize(sl, self.slice_size, preserve_range=True)
+            out.append(sl)
+        return np.stack(out, axis=0)  # (S, H, W)
+
+    def __getitem__(self, idx):
+        subj_path = self.subj_list[idx]
+        volume = self.load_nifti(subj_path)
+        slices = self.extract_slices(volume)
+        # aggregate slices - return as multiple samples or average later
+        label = self.labels[idx]
+        # For simplicity return central slice
+        central = slices[len(slices)//2]
+        img = np.stack([central, central, central], axis=0).astype(np.float32)  # 3 ch
+        if self.transform:
+            img = self.transform(img)
+        return img, label
+# src/model.py
+import torch
+import torch.nn as nn
+from torchvision import models
+
+def get_resnet(num_classes=2, pretrained=True):
+    model = models.resnet18(pretrained=pretrained)
+    model.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+    in_features = model.fc.in_features
+    model.fc = nn.Linear(in_features, num_classes)
+    return model
+# src/train.py
+import torch
+from torch.utils.data import DataLoader, random_split
+from torchvision import transforms
+import torch.nn.functional as F
+from tqdm import tqdm
+from src.data_loader import MRISlicesDataset
+from src.model import get_resnet
+import os
+
+def train_loop(dataset_paths, labels, out_dir='checkpoints', epochs=10, batch_size=16, lr=1e-4):
+    transform = transforms.Compose([
+        transforms.Normalize([0.5,0.5,0.5], [0.5,0.5,0.5])
+    ])
+    dataset = MRISlicesDataset(dataset_paths, labels, transform=transform)
+    n = len(dataset)
+    train_n = int(0.8*n)
+    val_n = n - train_n
+    train_ds, val_ds = random_split(dataset, [train_n, val_n])
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_ds, batch_size=batch_size)
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    model = get_resnet(num_classes=2).to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+
+    for epoch in range(epochs):
+        model.train()
+        pbar = tqdm(train_loader)
+        running_loss = 0.0
+        for imgs, labs in pbar:
+            imgs = imgs.to(device)
+            labs = labs.to(device)
+            preds = model(imgs)
+            loss = F.cross_entropy(preds, labs)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item()
+            pbar.set_description(f"Epoch {epoch+1}/{epochs} loss {running_loss/ (pbar.n+1):.4f}")
+
+        # validation
+        model.eval()
+        correct = 0
+        total = 0
+        with torch.no_grad():
+            for imgs, labs in val_loader:
+                imgs = imgs.to(device); labs = labs.to(device)
+                preds = model(imgs)
+                _, predicted = torch.max(preds, 1)
+                correct += (predicted == labs).sum().item()
+                total += labs.size(0)
+        val_acc = correct / total
+        print(f"Epoch {epoch+1} val_acc: {val_acc:.4f}")
+        os.makedirs(out_dir, exist_ok=True)
+        torch.save(model.state_dict(), os.path.join(out_dir, f"model_epoch{epoch+1}.pt"))

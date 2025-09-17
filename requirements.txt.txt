@@ -1,0 +1,11 @@
+numpy
+pandas
+scikit-learn
+matplotlib
+jupyter
+nibabel           # for NIfTI MRI files
+torch             # or tensorflow (pick one)
+torchvision
+tqdm
+scikit-image
+seaborn

@@ -1,0 +1,65 @@
+02-training.ipynb
+
+import os
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader
+from torchvision import transforms
+from sklearn.metrics import confusion_matrix, classification_report, roc_curve, auc
+import matplotlib.pyplot as plt
+import seaborn as sns
+import numpy as np
+from glob import glob
+
+from src.data_loader import MRISlicesDataset
+from src.model import get_resnet
+from src.train import train_loop
+
+data_dir = "data/"
+alzheimer_files = glob(os.path.join(data_dir, "Alzheimer", "*.nii*"))
+healthy_files = glob(os.path.join(data_dir, "Healthy", "*.nii*"))
+
+files = alzheimer_files + healthy_files
+labels = [1]*len(alzheimer_files) + [0]*len(healthy_files)  # 1=Alzheimer, 0=Healthy
+
+print("Total scans:", len(files))
+
+train_loop(files, labels, out_dir="checkpoints", epochs=5, batch_size=8, lr=1e-4)
+
+model = get_resnet(num_classes=2)
+model.load_state_dict(torch.load("checkpoints/model_epoch5.pt"))
+model.eval()
+
+y_true, y_pred, y_probs = [], [], []
+
+transform = transforms.Compose([transforms.Normalize([0.5]*3, [0.5]*3)])
+dataset = MRISlicesDataset(files, labels, transform=transform)
+loader = DataLoader(dataset, batch_size=8)
+
+with torch.no_grad():
+    for imgs, labs in loader:
+        out = model(imgs)
+        probs = F.softmax(out, dim=1)
+        pred = torch.argmax(probs, dim=1)
+        y_true.extend(labs.numpy())
+        y_pred.extend(pred.numpy())
+        y_probs.extend(probs[:,1].numpy())
+
+cm = confusion_matrix(y_true, y_pred)
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
+            xticklabels=["Healthy","Alzheimer"],
+            yticklabels=["Healthy","Alzheimer"])
+plt.title("Confusion Matrix")
+plt.show()
+
+print(classification_report(y_true, y_pred, target_names=["Healthy","Alzheimer"]))
+
+fpr, tpr, _ = roc_curve(y_true, y_probs)
+roc_auc = auc(fpr, tpr)
+
+plt.plot(fpr, tpr, label=f"ROC Curve (AUC={roc_auc:.2f})")
+plt.plot([0,1],[0,1],"--",color="gray")
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.legend()
+plt.show()

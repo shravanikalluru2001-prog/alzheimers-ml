@@ -1,0 +1,31 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Virtual environments
+venv/
+.env/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# Data files (MRI scans - huge!)
+data/
+*.nii
+*.nii.gz
+
+# Logs and checkpoints
+*.log
+checkpoints/
+*.pt
+*.pth
+
+git add .
+git commit -m "Add project files"
+git push
